@@ -3,7 +3,7 @@ import { manualResetsLabel } from "../../frontend/collector-status.ts";
 
 describe("manualResetsLabel", () => {
   test("preserves a zero count", () => {
-    expect(manualResetsLabel({ latestOk: true, stale: false, resetCredits: 0 })).toBe("0 available");
+    expect(manualResetsLabel({ latestOk: true, stale: false, resetCredits: 0 })).toBe("0");
   });
 
   test("distinguishes a missing count from an unavailable latest capture", () => {
@@ -13,6 +13,6 @@ describe("manualResetsLabel", () => {
   });
 
   test("marks a stale reported count", () => {
-    expect(manualResetsLabel({ latestOk: true, stale: true, resetCredits: 3 })).toBe("3 available (stale)");
+    expect(manualResetsLabel({ latestOk: true, stale: true, resetCredits: 3 })).toBe("3 · stale");
   });
 });

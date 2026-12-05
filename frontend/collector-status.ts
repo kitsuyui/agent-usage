@@ -8,5 +8,5 @@ export interface CollectorResetStatus {
 export function manualResetsLabel(provider: CollectorResetStatus): string {
   if (provider.latestOk !== true) return "Unavailable";
   if (provider.resetCredits === null) return "Not reported";
-  return `${provider.resetCredits} available${provider.stale ? " (stale)" : ""}`;
+  return `${provider.resetCredits}${provider.stale ? " · stale" : ""}`;
 }

@@ -1,11 +1,11 @@
-import { escapeHtml, formatAxisTime, formatNumber, scopeLabel } from "./format.ts";
+import { escapeHtml, formatAxisTime, formatLocalDateTime, formatNumber, scopeLabel } from "./format.ts";
 
 export interface ChartSeries {
   seriesId: string;
   provider: string;
   scope: string | null;
   window: string;
-  /** Provider-reported duration persisted with this series; never inferred from its label. */
+  /** Stored window duration; it may have been derived from a window label. */
   windowSeconds: number | null;
   metric: string;
   unit: string | null;
@@ -86,9 +86,7 @@ function previousResetTime(reset: ChartReset | undefined): number | null {
 }
 
 function absoluteResetTime(time: number): string {
-  return new Date(time).toLocaleString([], {
-    month: "short", day: "numeric", hour: "2-digit", minute: "2-digit", timeZoneName: "short",
-  });
+  return formatLocalDateTime(time);
 }
 
 function countdown(time: number, now: number): string {
@@ -103,10 +101,8 @@ function countdown(time: number, now: number): string {
 function resetDescription(reset: ChartReset | undefined, now: number): string {
   const time = resetTime(reset);
   if (time === null) return reset ? "Reset time unavailable" : "No current reset data";
-  if (time <= now) return `Reported reset ${absoluteResetTime(time)} · awaiting update`;
-  const previous = previousResetTime(reset);
-  const paceStart = previous !== null && previous < now ? `Pace since ${absoluteResetTime(previous)} · ` : "";
-  return `${paceStart}Next reset ${absoluteResetTime(time)} · ${countdown(time, now)}`;
+  if (time <= now) return `Reset ${absoluteResetTime(time)} · awaiting update`;
+  return `Reset ${absoluteResetTime(time)} · ${countdown(time, now)}`;
 }
 
 /**
@@ -186,7 +182,7 @@ function visibleTrendEnd(
 }
 
 /**
- * Groups comparable measurements by both scale and provider-reported duration.
+ * Groups comparable measurements by both scale and stored duration.
  * A percentage left in a five-hour session is not comparable to a weekly one.
  */
 export function groupChartSeries(series: ChartSeries[]): ChartGroup[] {
@@ -197,7 +193,8 @@ export function groupChartSeries(series: ChartSeries[]): ChartGroup[] {
       ? "remaining-percent"
       : JSON.stringify([item.metric, item.unit ?? "value"]);
     const cycleSeconds = item.windowSeconds && item.windowSeconds > 0 ? item.windowSeconds : null;
-    const key = JSON.stringify([scale, cycleSeconds]);
+    const calendarMonth = /^(month|monthly)$/i.test(item.window);
+    const key = JSON.stringify([scale, cycleSeconds, cycleSeconds === null ? item.window : calendarMonth]);
     const group = groups.get(key);
     if (group) group.series.push(item);
     else groups.set(key, { scale, cycleSeconds, series: [item] });
@@ -233,6 +230,9 @@ export function chartTimeDomain(
 ): { min: number; max: number } {
   if (rangeSeconds && rangeSeconds > 0) {
     const durationMs = rangeSeconds * 1_000;
+    if (!hasCurrentCycleContext(series, resets, now, cycleSeconds)) {
+      return { min: now - durationMs, max: now };
+    }
     const pastMs = durationMs * 2 / 3;
     return { min: now - pastMs, max: now + (durationMs - pastMs) };
   }

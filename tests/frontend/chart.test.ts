@@ -100,7 +100,7 @@ describe("chart reset annotations", () => {
     expect(svg).toContain(`data-previous-reset-at="${NOW - 6 * HOUR}"`);
     expect(svg).toContain(`data-average-pace-to="${NOW + 2 * HOUR}"`);
     expect(svg).toContain('class="average-pace"');
-    expect(buildLegend([item], [cycle], NOW)).toContain("Pace since");
+    expect(buildLegend([item], [cycle], NOW)).toContain("Reset ");
   });
 
   test("does not estimate a pace until a prior reset boundary is observed", () => {
@@ -216,14 +216,26 @@ describe("chart reset annotations", () => {
     expect(svg).toContain("beyond the visible time axis");
   });
 
+  test("shows a full historical fallback when the reset or cycle duration is unknown", () => {
+    const item = series({ windowSeconds: null });
+    const rangeSeconds = 21 * 24 * 3600;
+    expect(chartTimeDomain([item], [], NOW, null, rangeSeconds)).toEqual({
+      min: NOW - rangeSeconds * 1000, max: NOW,
+    });
+    const known = series();
+    expect(chartTimeDomain([known], [reset("session", NOW + HOUR)], NOW, known.windowSeconds, 15 * 3600)).toEqual({
+      min: NOW - 10 * HOUR, max: NOW + 5 * HOUR,
+    });
+  });
+
   test("joins current resets by exact series identity, not the displayed window name", () => {
     const other = series({ seriesId: "different-duration", points: [[NOW - 2 * HOUR, 30]] });
     const resets = [reset("different-duration", NOW + HOUR)];
     const legend = buildLegend([series(), other], resets, NOW);
     const items = legend.split('class="legend-item"');
     expect(items[1]).toContain("No current reset data");
-    expect(items[1]).not.toContain("Next reset");
-    expect(items[2]).toContain("Next reset");
+    expect(items[1]).not.toContain("Reset 20");
+    expect(items[2]).toContain("Reset 20");
     const svg = buildChartSvg([series(), other], "remaining-percent", resets, NOW);
     expect(svg).toContain(">2 · ");
     expect(svg).not.toContain(">1 · ");
@@ -269,7 +281,7 @@ describe("chart reset annotations", () => {
     expect(svg).not.toContain('class="reset-marker"');
     const legend = buildLegend([series()], resets, NOW);
     expect(legend).toContain("awaiting update");
-    expect(legend).not.toContain("Next reset");
+    expect(legend).toContain("Reset ");
   });
 
   test("a missing latest series does not borrow a reset from a retired or different series", () => {
