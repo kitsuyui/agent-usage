@@ -107,9 +107,10 @@ async function refresh(): Promise<void> {
         .map((provider) => card(provider.displayName, '<p class="empty-state">Loading chart data…</p>'))
         .join("");
     }
-    if (balancesEl.textContent?.includes("Loading balances")) {
-      balancesEl.innerHTML = card("Balances & expiry", `${renderBalanceSummary(providers, new Map(), Date.now())}<p class="empty-state">Loading history…</p>`);
-    }
+    const currentBalanceSummary = renderBalanceSummary(providers, new Map(), Date.now());
+    const previousBalanceTable = balancesEl.querySelector(".balance-table")?.closest(".table-scroll");
+    if (previousBalanceTable) previousBalanceTable.outerHTML = currentBalanceSummary;
+    else balancesEl.innerHTML = card("Balances & expiry", `${currentBalanceSummary}<p class="empty-state">Loading history…</p>`);
     const queryNow = Date.now();
     const renderProgress = ({ charts, errors }: { charts: Map<string, ChartSeries[]>; errors: Set<string> }): void => {
       if (version !== refreshVersion) return;
