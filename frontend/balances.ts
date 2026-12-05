@@ -1,5 +1,5 @@
 import type { CreditBalance, CreditExpiry } from "../src/domain/credit-balances.ts";
-import { escapeHtml, formatAxisTime, formatNumber } from "./format.ts";
+import { escapeHtml, formatAxisTime, formatLocalDateTime, formatNumber } from "./format.ts";
 
 export interface BalanceProvider {
   id: string;
@@ -21,7 +21,7 @@ export interface ExpiryEvent { at: number; amount: number }
 export interface BalancePace { perMs: number; depletedAt: number; observedAt: number }
 
 const timestamp = (value: string): number => Date.parse(value);
-const fullDate = (at: number): string => new Date(at).toLocaleString();
+const fullDate = (at: number): string => formatLocalDateTime(at);
 const amount = (value: number, unit: string): string => `${new Intl.NumberFormat(undefined, { maximumFractionDigits: 2 }).format(value)} ${unit === "reset" && value !== 1 ? "resets" : unit}`;
 const sameResource = (a: CreditBalance, b: CreditBalance): boolean => a.id === b.id && a.kind === b.kind && a.unit === b.unit;
 const maxGap = (provider: BalanceProvider): number => provider.sampleIntervalSeconds
@@ -114,45 +114,44 @@ function canProject(provider: BalanceProvider, current: CreditBalance, history: 
 
 function expiryText(balance: CreditBalance, now: number): string {
   if (balance.unlimited) return balance.expiry.kind === "at"
-    ? `Expires ${escapeHtml(fullDate(timestamp(balance.expiry.at)))}`
-    : balance.expiry.kind === "never" ? "No expiry" : "Expiry unknown";
+    ? escapeHtml(fullDate(timestamp(balance.expiry.at)))
+    : balance.expiry.kind === "never" ? "None" : "Unknown";
   const { events, unknown, never } = expiryBreakdown(balance);
-  const parts = events.map((event) => `${escapeHtml(amount(event.amount, balance.unit))} · ${escapeHtml(fullDate(event.at))}${event.at <= now ? " (expiry passed; awaiting a fresh observation)" : ""}`);
-  if (unknown > 0) parts.push(`${escapeHtml(amount(unknown, balance.unit))} · expiry unknown`);
-  if (never > 0) parts.push(`${escapeHtml(amount(never, balance.unit))} · no expiry`);
-  if (!parts.length) return balance.expiry.kind === "never" ? "No expiry" : "No remaining balance with a reported expiry";
-  return parts.length === 1 ? parts[0]! : `<details><summary>${events.length ? `Next: ${escapeHtml(fullDate(events[0]!.at))}` : "Expiry details"} · ${parts.length} portions</summary><ul>${parts.map((part) => `<li>${part}</li>`).join("")}</ul></details>`;
+  const showAmounts = events.length + Number(unknown > 0) + Number(never > 0) > 1;
+  const portion = (value: number): string => showAmounts ? `${escapeHtml(amount(value, balance.unit))} · ` : "";
+  const parts = events.map((event) => `${portion(event.amount)}${escapeHtml(fullDate(event.at))}${event.at <= now ? " · expired; update needed" : ""}`);
+  if (unknown > 0) parts.push(`${portion(unknown)}Unknown`);
+  if (never > 0) parts.push(`${portion(never)}None`);
+  if (!parts.length) return balance.expiry.kind === "never" ? "None" : "—";
+  return parts.length === 1 ? parts[0]! : `<ul class="expiry-parts">${parts.map((part) => `<li>${part}</li>`).join("")}</ul>`;
 }
 
 function outlook(provider: BalanceProvider, balance: CreditBalance, history: BalanceObservation[], now: number): string {
-  if (provider.stale) return "Stale observation; outlook unavailable";
-  if (balance.remaining === 0) return "No balance remaining";
-  if (balance.unlimited) return "Unlimited balance reported";
+  if (provider.stale) return "Stale";
+  if (balance.remaining === 0 || balance.unlimited) return "—";
   const events = expiryBreakdown(balance).events;
-  if (events.some((event) => event.at <= now)) return "Expiry passed; awaiting a fresh observation";
-  if (balance.renewsAt && timestamp(balance.renewsAt) <= now) return "Renewal passed; awaiting a fresh observation";
-  if (!canProject(provider, balance, history, now)) return "Waiting for matching history";
-  if (balance.kind === "manual_reset") return "Expiry outlook assumes resets stay unused";
+  if (events.some((event) => event.at <= now) || (balance.renewsAt && timestamp(balance.renewsAt) <= now)) return "Update needed";
+  if (!canProject(provider, balance, history, now) || balance.kind === "manual_reset") return "—";
   const pace = balancePace(history, balance, provider.lastAttemptAt!, maxGap(provider));
-  if (!pace) return "Not enough uninterrupted consumption history";
+  if (!pace) return "—";
   const nextBoundary = Math.min(...events.map((event) => event.at), balance.renewsAt ? timestamp(balance.renewsAt) : Infinity);
-  if (pace.depletedAt >= nextBoundary) return "A reported expiry or renewal comes before estimated depletion";
-  if (pace.depletedAt <= now) return "Estimated depletion time passed; awaiting a fresh observation";
-  return `Estimated depletion: ${fullDate(pace.depletedAt)} (recent pace; no replenishment)`;
+  if (pace.depletedAt >= nextBoundary) return "—";
+  if (pace.depletedAt <= now) return "Update needed";
+  return fullDate(pace.depletedAt);
 }
 
 /** Current values always come from provider health, never from an older successful row. */
 export function renderBalanceSummary(providers: BalanceProvider[], history: Map<string, BalanceObservation[]>, now: number): string {
   const rows = providers.flatMap((provider) => {
-    if (provider.latestOk !== true || provider.creditBalances === null) return [`<tr><td>${escapeHtml(provider.displayName)}</td><td colspan="4" class="chart-hint">${provider.latestOk === true ? "Balances not reported" : "Current balances unavailable"}</td></tr>`];
-    if (provider.creditBalances.length === 0) return [`<tr><td>${escapeHtml(provider.displayName)}</td><td colspan="4">No balances reported</td></tr>`];
+    if (provider.latestOk !== true || provider.creditBalances === null) return [`<tr><td>${escapeHtml(provider.displayName)}</td><td colspan="4" class="chart-hint">${provider.latestOk === true ? "Not reported" : "Unavailable"}</td></tr>`];
+    if (provider.creditBalances.length === 0) return [`<tr><td>${escapeHtml(provider.displayName)}</td><td colspan="4">Not reported</td></tr>`];
     return provider.creditBalances.map((balance) => `<tr>
       <td>${escapeHtml(provider.displayName)}</td><td>${escapeHtml(balance.label)}</td>
-      <td class="balance-amount">${escapeHtml(balance.unlimited ? "Unlimited" : amount(balance.remaining!, balance.unit))}${provider.stale ? '<span class="balance-note">Stale · last reported</span>' : ""}</td>
-      <td>${expiryText(balance, now)}${balance.renewsAt ? `<span class="balance-note">Renews ${escapeHtml(fullDate(timestamp(balance.renewsAt)))}</span>` : ""}</td>
-      <td>${escapeHtml(outlook(provider, balance, history.get(provider.id) ?? [], now))}<span class="balance-note">Observed ${provider.lastAttemptAt ? escapeHtml(fullDate(timestamp(provider.lastAttemptAt))) : "time unavailable"}</span></td></tr>`);
+      <td class="balance-amount">${escapeHtml(balance.unlimited ? "Unlimited" : amount(balance.remaining!, balance.unit))}${provider.stale ? '<span class="balance-note">Stale</span>' : ""}</td>
+      <td>${expiryText(balance, now)}${balance.renewsAt ? `<span class="balance-note">Renews ${escapeHtml(fullDate(timestamp(balance.renewsAt)))}${timestamp(balance.renewsAt) <= now ? " · update needed" : ""}</span>` : ""}</td>
+      <td>${escapeHtml(outlook(provider, balance, history.get(provider.id) ?? [], now))}</td></tr>`);
   });
-  return `<div class="table-scroll"><table class="balance-table"><thead><tr><th>Provider</th><th>Resource</th><th>Remaining</th><th>Expiry / renewal</th><th>Outlook</th></tr></thead><tbody>${rows.join("")}</tbody></table></div>`;
+  return `<div class="table-scroll"><table class="balance-table"><thead><tr><th>Provider</th><th>Resource</th><th>Remaining</th><th>Expiry / renewal</th><th>Est. depletion</th></tr></thead><tbody>${rows.join("")}</tbody></table></div>`;
 }
 
 interface PlotPoint { at: number; value: number }
@@ -221,23 +220,21 @@ export function buildBalanceSvg(provider: BalanceProvider, resource: CreditBalan
     const paceEnd = Math.min(until, renewedAt, ...events.map((event) => event.at), pace?.depletedAt ?? Infinity);
     if (pace && paceEnd > observedAt) overlays += `<path class="balance-pace" d="${path([{ at: observedAt, value: current.remaining! }, { at: paceEnd, value: Math.max(0, current.remaining! - (paceEnd - observedAt) * pace.perMs) }])}"/>`;
     for (const event of events.filter((event) => event.at <= until)) {
-      overlays += `<line class="balance-expiry" x1="${x(event.at)}" x2="${x(event.at)}" y1="${top}" y2="${bottom}"><title>Expires ${escapeHtml(fullDate(event.at))}: ${escapeHtml(amount(event.amount, current.unit))} if unused</title></line><text class="balance-event" x="${x(event.at)}" y="${top - 10}" text-anchor="middle">Expiry</text>`;
+      overlays += `<line class="balance-expiry" x1="${x(event.at)}" x2="${x(event.at)}" y1="${top}" y2="${bottom}"><title>Expires ${escapeHtml(fullDate(event.at))}: ${escapeHtml(amount(event.amount, current.unit))}</title></line>`;
     }
     if (renewedAt <= until) overlays += `<line class="balance-renewal" x1="${x(renewedAt)}" x2="${x(renewedAt)}" y1="${top}" y2="${bottom}"/><text class="axis-label" x="${x(renewedAt)}" y="${bottom + 18}" text-anchor="middle">Renews</text>`;
   }
   return `<svg class="usage-chart balance-chart" viewBox="0 0 900 256" role="img" aria-label="${escapeHtml(provider.displayName)} ${escapeHtml(resource.label)}: observed balances and conditional outlook"><title>${escapeHtml(resource.label)} (${escapeHtml(resource.unit)})</title><rect class="future-area" x="${x(now)}" y="${top}" width="${right - x(now)}" height="${bottom - top}"/>${grid}<line class="now-line" x1="${x(now)}" x2="${x(now)}" y1="${top}" y2="${bottom}"/><text class="axis-label" x="${x(now)}" y="${top - 10}" text-anchor="middle">Now</text>${observed}${overlays}<text class="axis-label" x="${left}" y="245">${escapeHtml(formatAxisTime(from))}</text><text class="axis-label" x="${right}" y="245" text-anchor="end">${escapeHtml(formatAxisTime(until))}</text></svg>`;
 }
 
-export function renderBalances(providers: BalanceProvider[], histories: Map<string, BalanceObservation[]>, errors: Set<string>, now: number, rangeSeconds: number, rangeLabel: string): string {
-  const calendar = providers.flatMap((provider) => provider.latestOk === true && !provider.stale ? (provider.creditBalances ?? []).flatMap((balance) => expiryBreakdown(balance).events.filter((event) => event.at > now).map((event) => ({ ...event, provider: provider.displayName, balance }))) : []).sort((a, b) => a.at - b.at);
-  const calendarHtml = calendar.length ? `<div class="balance-calendar"><h3>Upcoming expiries · if unused</h3><ol>${calendar.map((event) => `<li><time>${escapeHtml(fullDate(event.at))}</time><span>${escapeHtml(event.provider)} · ${escapeHtml(event.balance.label)} · <strong>${escapeHtml(amount(event.amount, event.balance.unit))}</strong> expires if still unused</span></li>`).join("")}</ol></div>` : "";
+export function renderBalances(providers: BalanceProvider[], histories: Map<string, BalanceObservation[]>, errors: Set<string>, now: number, rangeSeconds: number): string {
   const charts = providers.map((provider) => {
-    if (errors.has(provider.id)) return `<p class="chart-hint">${escapeHtml(provider.displayName)}: balance history could not be loaded.</p>`;
+    if (errors.has(provider.id)) return `<p class="chart-hint">${escapeHtml(provider.displayName)}: balance history unavailable.</p>`;
     const history = histories.get(provider.id) ?? [];
     const resources = new Map<string, CreditBalance>();
     for (const row of history) if (row.ok) for (const resource of row.creditBalances ?? []) resources.set(JSON.stringify([resource.id, resource.unit, resource.kind]), resource);
     for (const resource of provider.creditBalances ?? []) resources.set(JSON.stringify([resource.id, resource.unit, resource.kind]), resource);
-    return [...resources.values()].map((resource) => `<section class="chart-group balance-group"><h3>${escapeHtml(provider.displayName)} · ${escapeHtml(resource.label)} <span class="balance-unit">(${escapeHtml(resource.unit)})</span></h3><div class="chart-scroll" tabindex="0" role="region" aria-label="${escapeHtml(resource.label)} history">${buildBalanceSvg(provider, resource, history, now, rangeSeconds)}</div>${history.length >= 100_000 ? '<p class="chart-hint">History is limited to the latest 100,000 samples.</p>' : ""}</section>`).join("");
+    return [...resources.values()].map((resource) => `<section class="chart-group balance-group"><h3>${escapeHtml(provider.displayName)} · ${escapeHtml(resource.label)} <span class="balance-unit">(${escapeHtml(resource.unit)})</span></h3><div class="chart-scroll" tabindex="0" role="region" aria-label="${escapeHtml(resource.label)} history">${buildBalanceSvg(provider, resource, history, now, rangeSeconds)}</div>${history.length >= 100_000 ? '<p class="chart-hint">Latest 100,000 samples only.</p>' : ""}</section>`).join("");
   }).join("");
-  return `<div class="card"><h2>Balances &amp; expiry</h2><p class="chart-hint">Provider-reported balances. Expiry removes unused balances; renewal starts a new allowance. Times use your local time zone.</p>${renderBalanceSummary(providers, histories, now)}${calendarHtml}${charts}<p class="balance-key"><span class="key-observed">━ Observed</span><span class="key-pace">┄ Consumption estimate</span><span class="key-unused">┄ If balances stay unused</span></p><p class="chart-hint">All balance charts share the same dates: ${escapeHtml(rangeLabel)} of history and ${escapeHtml(rangeLabel)} of outlook. Consumption estimates stop at the next known expiry or renewal. Future replenishment is not assumed. Missing observations break the history line; stale or unavailable balances have no outlook.</p></div>`;
+  return `<div class="card"><h2>Balances &amp; expiry</h2>${renderBalanceSummary(providers, histories, now)}<p class="balance-key"><span class="key-observed">━ Observed</span><span class="key-pace">┄ Consumption estimate</span><span class="key-unused">┄ No consumption</span><span class="key-reset">Expiry</span></p><p class="chart-hint">No future replenishment assumed.</p>${charts}</div>`;
 }

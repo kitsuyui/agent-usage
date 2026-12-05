@@ -87,28 +87,28 @@ describe("balance rendering", () => {
       provider(balance(), { latestOk: false, creditBalances: null }),
       provider(balance(), { stale: true }),
     ], new Map(), NOW);
-    for (const text of ["0 credits", "Unlimited", "No expiry", "expiry unknown", "Balances not reported", "Current balances unavailable", "Stale · last reported"]) expect(html).toContain(text);
+    for (const text of ["0 credits", "Unlimited", "None", "Unknown", "Not reported", "Unavailable", "Stale"]) expect(html).toContain(text);
   });
   test("keeps known renewal distinct from unknown credit expiry", () => {
     const current = balance({ renewsAt: iso(NOW + HOUR) });
     const html = renderBalanceSummary([provider(current)], new Map([["example", history(current)]]), NOW);
-    expect(html).toContain("expiry unknown");
+    expect(html).toContain("Unknown");
     expect(html).toContain("Renews");
-    expect(html).toContain("renewal comes before estimated depletion");
+    expect(html).toContain("Est. depletion");
     expect(html).not.toContain("Estimated depletion:");
   });
   test("does not silently deduct past expiry or revive stale or failed balances", () => {
     const current = balance({ remaining: 2, kind: "manual_reset", unit: "resets", expiry: { kind: "at", at: iso(NOW - 1) } });
     const html = renderBalanceSummary([provider(current)], new Map([["example", history(current)]]), NOW);
     expect(html).toContain("2 resets");
-    expect(html).toContain("expiry passed; awaiting a fresh observation");
+    expect(html).toContain("expired; update needed");
     for (const p of [provider(current), provider(balance(), { stale: true }), provider(balance(), { latestOk: false, creditBalances: null })]) {
       const svg = buildBalanceSvg(p, current, history(current), NOW, 86_400);
       expect(svg).not.toContain('class="balance-unused"');
       expect(svg).not.toContain('class="balance-pace"');
     }
   });
-  test("shows manual resets as stairs, no consumption forecast, and expiry calendar beyond chart horizon", () => {
+  test("shows all reset expiries without disclosure, including beyond the chart horizon", () => {
     const current = balance({ kind: "manual_reset", unit: "resets", remaining: 2, grants: [
       { remaining: 1, expiry: { kind: "at", at: iso(NOW + 2 * HOUR) } },
       { remaining: 1, expiry: { kind: "at", at: iso(NOW + 100 * HOUR) } },
@@ -119,8 +119,9 @@ describe("balance rendering", () => {
     expect(svg).toMatch(/H[\d.]+V[\d.]+/);
     expect(svg).toContain('class="balance-unused"');
     expect(svg).not.toContain('class="balance-pace"');
-    const html = renderBalances([provider(current)], new Map([["example", rows]]), new Set(), NOW, 86_400, "1 day");
-    expect(html.match(/expires if still unused/g)).toHaveLength(2);
+    const html = renderBalances([provider(current)], new Map([["example", rows]]), new Set(), NOW, 86_400);
+    expect(html.match(/1 resets? ·/g)).toHaveLength(2);
+    expect(html).not.toContain("<details");
   });
   test("breaks history paths at failures and escapes upstream text", () => {
     const current = balance({ label: "<script>alert(1)</script>" });

@@ -27,3 +27,16 @@ export function historyQueryRange(selected: HistoryRange): string {
 export function historyRangeLabel(selected: HistoryRange): string {
   return HISTORY_RANGES[selected].label;
 }
+
+/** A chart's default view is three times its stored window duration. */
+export function cycleHistorySeconds(windowSeconds: number | null | undefined): number {
+  return windowSeconds && Number.isFinite(windowSeconds) && windowSeconds > 0
+    ? windowSeconds * 3 : HISTORY_RANGES["21d"].seconds;
+}
+
+export function durationLabel(seconds: number): string {
+  if (seconds % 86400 === 0) return `${seconds / 86400} days`;
+  if (seconds % 3600 === 0) return `${seconds / 3600} hours`;
+  if (seconds % 60 === 0) return `${seconds / 60} minutes`;
+  return `${seconds} seconds`;
+}

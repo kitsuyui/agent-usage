@@ -130,8 +130,7 @@ expiry, so a scheduled renewal never implies that a balance expires then.
 
 ## Live sampling controls
 
-Open the gear button beside **Collector status** to access **Collect now** and
-**Save interval**. Settings are collapsed by default. These controls apply
+Use **Collect now** and **Save interval** in the **Collection** section. These controls apply
 across all collectors connected to this server, without restarting them. The
 collection interval is separate from the dashboard's one-minute display refresh.
 

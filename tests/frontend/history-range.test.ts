@@ -2,6 +2,8 @@ import { describe, expect, test } from "bun:test";
 import {
   historyQueryRange,
   historyRangeLabel,
+  cycleHistorySeconds,
+  durationLabel,
   normalizeHistoryRange,
   type HistoryRange,
 } from "../../frontend/history-range.ts";
@@ -32,5 +34,15 @@ describe("history range aliases", () => {
   test("labels each chart with the selected view", () => {
     expect(historyRangeLabel("15h")).toBe("15 hours");
     expect(historyRangeLabel("21d")).toBe("21 days");
+  });
+});
+
+describe("cycle history", () => {
+  test("uses three cycles for known durations and an explicit fallback otherwise", () => {
+    expect(cycleHistorySeconds(5 * 3600)).toBe(15 * 3600);
+    expect(cycleHistorySeconds(7 * 86400)).toBe(21 * 86400);
+    expect(cycleHistorySeconds(null)).toBe(21 * 86400);
+    expect(durationLabel(cycleHistorySeconds(5 * 3600))).toBe("15 hours");
+    expect(durationLabel(cycleHistorySeconds(7 * 86400))).toBe("21 days");
   });
 });

@@ -1,18 +1,15 @@
 // Dependency-free dashboard: bounded history queries, per-unit charts, and a
 // next-resets table. The API downsamples each logical series before rendering.
 
-import { activeChartSeries, buildChartSvg, buildLegend, groupChartSeries, type ChartSeries } from "./chart.ts";
-import { escapeHtml, formatNumber, scopeLabel } from "./format.ts";
+import { activeChartSeries, buildChartSvg, buildLegend, chartTimeDomain, groupChartSeries, type ChartSeries } from "./chart.ts";
+import { escapeHtml, formatLocalDateTime, formatNumber, scopeLabel } from "./format.ts";
 import { manualResetsLabel } from "./collector-status.ts";
 import { renderBalances, type BalanceObservation } from "./balances.ts";
+import { renderComparison } from "./comparison.ts";
+import { loadCycleHistories } from "./cycle-history.ts";
+import { renderExpirySummary } from "./expiry-summary.ts";
 import type { CreditBalance } from "../src/domain/credit-balances.ts";
-import {
-  HISTORY_RANGES,
-  historyQueryRange,
-  historyRangeLabel,
-  normalizeHistoryRange,
-  type HistoryRange,
-} from "./history-range.ts";
+import { cycleHistorySeconds, durationLabel, HISTORY_RANGES } from "./history-range.ts";
 
 interface ProviderInfo {
   id: string;
@@ -69,24 +66,9 @@ type NextReset = Omit<HistoryPoint, "observedAt" | "resetsRaw" | "seriesId"> & {
 const REFRESH_MS = 60_000;
 const MAX_POINTS_PER_SERIES = 480;
 const HISTORY_LIMIT = 100_000;
-let selectedRange: HistoryRange = initialRange();
-let renderedRange: HistoryRange | null = null;
 let refreshVersion = 0;
 
 async function main(): Promise<void> {
-  const rangeSelect = document.getElementById("history-range");
-  if (rangeSelect instanceof HTMLSelectElement) {
-    rangeSelect.value = selectedRange;
-    rangeSelect.addEventListener("change", () => {
-      const range = normalizeHistoryRange(rangeSelect.value);
-      if (!range) return;
-      selectedRange = range;
-      const url = new URL(window.location.href);
-      url.searchParams.set("range", selectedRange);
-      window.history.replaceState(null, "", url);
-      void refresh();
-    });
-  }
   setupSamplingControls();
   await refreshSamplingSettings();
   await refresh();
@@ -95,12 +77,14 @@ async function main(): Promise<void> {
 
 async function refresh(): Promise<void> {
   const version = ++refreshVersion;
-  const range = selectedRange;
   const resetsEl = document.getElementById("resets");
   const balancesEl = document.getElementById("balances");
   const chartsEl = document.getElementById("charts");
   const collectorsEl = document.getElementById("collector-status-table");
-  if (!resetsEl || !chartsEl || !collectorsEl || !balancesEl) return;
+  const comparisonEl = document.getElementById("comparison");
+  const alertEl = document.getElementById("collection-alert");
+  const expiryEl = document.getElementById("expiry-summary");
+  if (!resetsEl || !chartsEl || !collectorsEl || !balancesEl || !comparisonEl || !alertEl || !expiryEl) return;
 
   try {
     const [providers, resets, sampling] = await Promise.all([
@@ -109,29 +93,42 @@ async function refresh(): Promise<void> {
       fetchJson<SamplingSettings>("/api/sampling").catch(() => null),
     ]);
     if (version !== refreshVersion) return;
+    expiryEl.innerHTML = renderExpirySummary(providers, Date.now());
+    const problems = providers.filter((provider) => provider.status !== "healthy");
+    alertEl.innerHTML = problems.length ? `<p class="overview-issue">${problems.map((provider) => `${escapeHtml(provider.displayName)}: ${escapeHtml(statusLabel(provider.status))}${provider.lastSuccessAt ? ` (last success ${escapeHtml(formatTimestamp(provider.lastSuccessAt))})` : " (no successful collection yet)"}`).join(" · ")} <a href="#collection">Collection</a></p>` : "";
     renderCollectors(collectorsEl, providers);
     renderResets(resetsEl, resets, providers);
 
     const withData = providers.filter((provider) => provider.hasData);
-    if (renderedRange !== range || chartsEl.children.length === 0) {
+    if (chartsEl.children.length === 0) {
       chartsEl.innerHTML = withData
         .map((provider) => card(provider.displayName, '<p class="empty-state">Loading chart data…</p>'))
         .join("");
     }
     const balanceRequest = Promise.allSettled(providers.map(async (provider) => {
-      const query = new URLSearchParams({ provider: provider.id, range: historyQueryRange(range), limit: String(HISTORY_LIMIT) });
+      const query = new URLSearchParams({ provider: provider.id, range: "21d", limit: String(HISTORY_LIMIT) });
       return [provider.id, await fetchJson<BalanceObservation[]>(`/api/usage/credit-balances/history?${query}`)] as const;
     }));
-    const chartResults = await Promise.allSettled(
-      withData.map(async (provider) => {
+    const queryNow = Date.now();
+    const { charts: chartsByProvider, errors: errorsByProvider } = await loadCycleHistories(
+      withData, resets, async (provider, seconds) => {
         const query = new URLSearchParams({
-          provider: provider.id,
-          range: historyQueryRange(range),
+          provider,
+          since: new Date(queryNow - seconds * 1000).toISOString(),
           limit: String(HISTORY_LIMIT),
           maxPoints: String(MAX_POINTS_PER_SERIES),
         });
-        return [provider.id, await fetchJson<ChartSeries[]>(`/api/usage/chart?${query}`)] as const;
-      }),
+        return fetchJson<ChartSeries[]>(`/api/usage/chart?${query}`);
+      },
+    );
+    if (version !== refreshVersion) return;
+    comparisonEl.innerHTML = renderComparison(providers, chartsByProvider, resets, errorsByProvider, Date.now());
+    renderCharts(
+      chartsEl,
+      providers,
+      chartsByProvider,
+      errorsByProvider,
+      resets,
     );
     const balanceResults = await balanceRequest;
     if (version !== refreshVersion) return;
@@ -143,33 +140,18 @@ async function refresh(): Promise<void> {
     });
     balancesEl.innerHTML = renderBalances(providers.map((provider) => ({
       ...provider, ...(sampling ? { sampleIntervalSeconds: sampling.intervalSeconds } : {}),
-    })), balancesByProvider, balanceErrors, Date.now(), HISTORY_RANGES[range].seconds, historyRangeLabel(range));
-    const chartsByProvider = new Map<string, ChartSeries[]>();
-    const errorsByProvider = new Set<string>();
-    for (const result of chartResults) {
-      if (result.status === "fulfilled") {
-        const [providerId, series] = result.value;
-        chartsByProvider.set(providerId, series);
-      } else {
-        console.error(result.reason);
-      }
-    }
-    chartResults.forEach((result, index) => {
-      if (result.status === "rejected") errorsByProvider.add(withData[index]!.id);
-    });
-    renderCharts(
-      chartsEl,
-      providers,
-      chartsByProvider,
-      errorsByProvider,
-      historyRangeLabel(range),
-      HISTORY_RANGES[range].seconds,
-      resets,
-    );
-    renderedRange = range;
+    })), balancesByProvider, balanceErrors, Date.now(), HISTORY_RANGES["21d"].seconds);
   } catch (error) {
     console.error(error);
-    if (version === refreshVersion) balancesEl.innerHTML = card("Balances & expiry", '<p class="empty-state">Current balances could not be loaded. Retrying on the next refresh.</p>');
+    if (version === refreshVersion) {
+      expiryEl.innerHTML = "";
+      alertEl.innerHTML = '<p class="overview-load-error" role="status">Data unavailable · retrying</p>';
+      comparisonEl.innerHTML = card("Usage comparison", '<p class="empty-state">Unavailable</p>');
+      balancesEl.innerHTML = card("Balances & expiry", '<p class="empty-state">Unavailable</p>');
+      collectorsEl.innerHTML = '<p class="empty-state">Unavailable</p>';
+      resetsEl.innerHTML = card("Current limits", '<p class="empty-state">Unavailable</p>');
+      chartsEl.innerHTML = card("Usage history", '<p class="empty-state">Unavailable</p>');
+    }
   }
 }
 
@@ -184,14 +166,14 @@ function renderCollectors(container: HTMLElement, providers: ProviderInfo[]): vo
         <td>${formatTimestamp(provider.lastAttemptAt)}</td>
         <td>${formatTimestamp(provider.lastSuccessAt)}</td>
         <td>${provider.consecutiveFailures || "—"}</td>
-        <td class="error-detail">${escapeHtml(provider.errorCode ?? provider.error ?? "—")}</td>
       </tr>`,
     )
     .join("");
+  const errors = providers.filter((provider) => provider.errorCode || provider.error).map((provider) => `<li><strong>${escapeHtml(provider.displayName)}</strong> · ${escapeHtml(provider.errorCode ?? provider.error ?? "")}</li>`).join("");
   container.innerHTML = `<div class="table-scroll"><table>
-      <thead><tr><th>Provider</th><th>Status</th><th>Manual resets</th><th>CLI version</th><th>Last attempt</th><th>Last success</th><th>Failures</th><th>Error</th></tr></thead>
+      <thead><tr><th>Provider</th><th>Status</th><th>Manual resets</th><th>CLI version</th><th>Last attempt</th><th>Last success</th><th>Failures</th></tr></thead>
       <tbody>${rows}</tbody>
-    </table></div><p class="chart-hint">Manual resets are unused reset credits reported by each provider. “Not reported” means no count was provided; stale counts may have changed.</p>`;
+    </table></div>${errors ? `<ul class="collection-errors">${errors}</ul>` : ""}`;
 }
 
 function statusLabel(status: ProviderInfo["status"]): string {
@@ -199,7 +181,7 @@ function statusLabel(status: ProviderInfo["status"]): string {
 }
 
 function formatTimestamp(value: string | null): string {
-  return value ? new Date(value).toLocaleString() : "—";
+  return value ? formatLocalDateTime(Date.parse(value)) : "—";
 }
 
 async function fetchJson<T>(path: string): Promise<T> {
@@ -211,15 +193,15 @@ async function fetchJson<T>(path: string): Promise<T> {
 function renderResets(container: HTMLElement, resets: NextReset[], providers: ProviderInfo[]): void {
   if (resets.length === 0) {
     const message = providers.some((provider) => provider.hasData)
-      ? "Current limits are unavailable. Earlier samples remain available in the history charts."
-      : "No data recorded yet.";
+      ? "Unavailable"
+      : "No data yet";
     container.innerHTML = card("Current limits", `<p class="empty-state">${message}</p>`);
     return;
   }
   const rows = resets
     .map(
       (reset) => `<tr>
-        <td>${escapeHtml(reset.provider)}</td>
+        <td>${escapeHtml(providers.find((provider) => provider.id === reset.provider)?.displayName ?? reset.provider)}</td>
         <td>${escapeHtml(scopeLabel(reset))}</td>
         <td>${escapeHtml(reset.window)}</td>
         <td>${escapeHtml(metricLabel(reset))}</td>
@@ -242,14 +224,12 @@ function renderCharts(
   providers: ProviderInfo[],
   chartsByProvider: Map<string, ChartSeries[]>,
   errorsByProvider: Set<string>,
-  rangeLabel: string,
-  rangeSeconds: number,
   resets: NextReset[],
 ): void {
   const now = Date.now();
   const withData = providers.filter((provider) => provider.hasData);
   if (withData.length === 0) {
-    container.innerHTML = card("Usage history", '<p class="empty-state">No providers have recorded data yet.</p>');
+    container.innerHTML = card("Usage history", '<p class="empty-state">No data yet</p>');
     return;
   }
   container.innerHTML = withData
@@ -258,15 +238,18 @@ function renderCharts(
       const series = activeChartSeries(chartsByProvider.get(provider.id) ?? [], resets, lastSuccessfulAt);
       const groups = groupChartSeries(series);
       const collectionNote = provider.latestOk === false && provider.lastSuccessAt
-        ? `<p class="chart-hint">Collection is failing. History is shown through ${escapeHtml(formatTimestamp(provider.lastSuccessAt))}.</p>`
+        ? `<p class="chart-hint">Collection failed · last success ${escapeHtml(formatTimestamp(provider.lastSuccessAt))}</p>`
         : "";
-      const body =
-        errorsByProvider.has(provider.id)
-          ? '<p class="empty-state">Chart data could not be loaded.</p>'
-          : groups.length === 0
-          ? '<p class="empty-state">No current chartable data in this range.</p>'
+      const loadNote = errorsByProvider.has(provider.id) ? '<p class="chart-hint">Some history unavailable</p>' : "";
+      const body = groups.length === 0
+          ? '<p class="empty-state">No history in range</p>'
           : groups
               .map((group) => {
+                const rangeSeconds = cycleHistorySeconds(group.cycleSeconds);
+                const domain = chartTimeDomain(group.series, resets, now, group.cycleSeconds, rangeSeconds);
+                const past = durationLabel(Math.round((now - domain.min) / 1000));
+                const future = Math.round((domain.max - now) / 1000);
+                const rangeLabel = future > 0 ? `${past} past · ${durationLabel(future)} ahead` : `Past ${past}`;
                 const svg = buildChartSvg(
                   group.series,
                   group.scale,
@@ -279,11 +262,10 @@ function renderCharts(
                   <div class="chart-heading"><span>${escapeHtml(scaleLabel(group.series[0]!, group.scale))}</span><span>${escapeHtml(rangeLabel)}</span></div>
                   <div class="chart-scroll" tabindex="0" role="region" aria-label="${escapeHtml(provider.displayName)} ${escapeHtml(scaleLabel(group.series[0]!, group.scale))} history, reset times, and average pace">${svg}</div>
                   <div class="chart-legend" role="list">${buildLegend(group.series, resets, now)}</div>
-                  <p class="chart-hint">Charts are bounded to the selected history range. Dashed vertical lines mark next resets; faint dotted lines mark the observed start of an estimate segment. Dotted lines extend the current-cycle average pace when the selected range includes a complete cycle view.</p>
                 </section>`;
               })
               .join("");
-      return card(provider.displayName, collectionNote + body);
+      return card(provider.displayName, collectionNote + loadNote + body);
     })
     .join("");
 }
@@ -334,18 +316,8 @@ function remainingClass(point: HistoryPoint | NextReset): string {
 function formatResetsAt(resetsAt: string | null): string {
   if (!resetsAt) return "—";
   const target = new Date(resetsAt);
-  const diffMs = target.getTime() - Date.now();
-  const absolute = target.toLocaleString();
-  if (diffMs <= 0) return `${absolute} (past)`;
-  const totalMinutes = Math.round(diffMs / 60_000);
-  const hours = Math.floor(totalMinutes / 60);
-  const minutes = totalMinutes % 60;
-  return `${absolute} (${hours > 0 ? `in ${hours}h ${minutes}m` : `in ${minutes}m`})`;
-}
-
-function initialRange(): HistoryRange {
-  const candidate = new URL(window.location.href).searchParams.get("range");
-  return normalizeHistoryRange(candidate) ?? "21d";
+  const absolute = formatLocalDateTime(target.getTime());
+  return target.getTime() <= Date.now() ? `${absolute} · past` : absolute;
 }
 
 void main();
@@ -363,21 +335,13 @@ async function refreshSamplingSettings(): Promise<void> {
     const settings = await fetchJson<SamplingSettings>("/api/sampling");
     input.value = String(settings.intervalSeconds / 60);
     document.getElementById("sampling-token-field")!.hidden = !settings.controlTokenRequired;
-    status.textContent = `Collection interval: ${settings.intervalSeconds / 60} minutes. Settings survive restarts.`
-      + (settings.controlTokenRequired ? " This server requires a control token to make changes." : "");
+    status.textContent = settings.controlTokenRequired ? "Control token required for changes." : "";
   } catch {
-    status.textContent = "Sampling controls are unavailable. The server and collectors may need an update.";
+    status.textContent = "Collection controls unavailable.";
   }
 }
 
 function setupSamplingControls(): void {
-  const toggle = document.getElementById("sampling-toggle") as HTMLButtonElement;
-  const panel = document.getElementById("sampling-settings")!;
-  toggle.addEventListener("click", () => {
-    panel.hidden = !panel.hidden;
-    toggle.setAttribute("aria-expanded", String(!panel.hidden));
-    if (!panel.hidden) void refreshSamplingSettings();
-  });
   const form = document.getElementById("sampling-form") as HTMLFormElement;
   const refreshButton = document.getElementById("sampling-refresh") as HTMLButtonElement;
   const status = document.getElementById("sampling-status")!;
@@ -399,8 +363,8 @@ function setupSamplingControls(): void {
       }
       if (!response.ok) throw new Error(result.error ?? `HTTP ${response.status}`);
       status.textContent = refreshNow
-        ? "Collection requested. Online collectors check within 5 seconds; an active capture finishes first. Results update every minute."
-        : `Saved: collect every ${result.intervalSeconds / 60} minutes. Online collectors apply changes within 5 seconds after any active capture.`;
+        ? "Collection requested · active capture finishes first."
+        : `Saved: ${result.intervalSeconds / 60} minutes · applies after active capture.`;
     } catch (error) {
       status.textContent = `Sampling control failed: ${error instanceof Error ? error.message : String(error)}`;
     } finally {
