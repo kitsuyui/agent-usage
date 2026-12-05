@@ -3,6 +3,7 @@ import { z } from "zod";
 import { join, normalize } from "node:path";
 import type { PrismaClient } from "@prisma/client";
 import { toUsageSnapshot, usageSnapshotSchema } from "../domain/snapshot-schema.ts";
+import { encodeBalanceHistory } from "../domain/balance-history-encoding.ts";
 import { listProviders } from "../providers/index.ts";
 import {
   chartSeriesFromHistory,
@@ -69,7 +70,8 @@ export function createHttpServer(options: HttpServerOptions) {
         }
         if (url.pathname === "/api/usage/credit-balances/history") {
           const query = parseCreditBalanceHistoryQuery(url.searchParams);
-          return json(await queryCreditBalanceHistory(db, query));
+          const history = await queryCreditBalanceHistory(db, query);
+          return json(url.searchParams.get("compact") === "1" ? encodeBalanceHistory(history) : history);
         }
         if (url.pathname === "/api/usage/chart") {
           const parsed = parseHistoryQuery(url.searchParams);

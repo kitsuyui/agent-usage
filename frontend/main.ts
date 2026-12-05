@@ -4,11 +4,12 @@
 import { activeChartSeries, buildChartSvg, buildLegend, chartTimeDomain, groupChartSeries, type ChartSeries } from "./chart.ts";
 import { escapeHtml, formatLocalDateTime, formatNumber, scopeLabel } from "./format.ts";
 import { manualResetsLabel } from "./collector-status.ts";
-import { renderBalances, type BalanceObservation } from "./balances.ts";
+import { renderBalanceSummary, renderBalances, type BalanceObservation } from "./balances.ts";
 import { renderComparison } from "./comparison.ts";
 import { loadCycleHistories } from "./cycle-history.ts";
 import { renderExpirySummary } from "./expiry-summary.ts";
 import type { CreditBalance } from "../src/domain/credit-balances.ts";
+import { decodeBalanceHistory, type CompactBalanceHistory } from "../src/domain/balance-history-encoding.ts";
 import { cycleHistorySeconds, durationLabel, HISTORY_RANGES } from "./history-range.ts";
 
 interface ProviderInfo {
@@ -72,7 +73,8 @@ async function main(): Promise<void> {
   setupSamplingControls();
   await refreshSamplingSettings();
   await refresh();
-  setInterval(() => void refresh(), REFRESH_MS);
+  const schedule = (): void => { setTimeout(() => { void refresh().finally(schedule); }, REFRESH_MS); };
+  schedule();
 }
 
 async function refresh(): Promise<void> {
@@ -105,11 +107,16 @@ async function refresh(): Promise<void> {
         .map((provider) => card(provider.displayName, '<p class="empty-state">Loading chart data…</p>'))
         .join("");
     }
-    const balanceRequest = Promise.allSettled(providers.map(async (provider) => {
-      const query = new URLSearchParams({ provider: provider.id, range: "21d", limit: String(HISTORY_LIMIT) });
-      return [provider.id, await fetchJson<BalanceObservation[]>(`/api/usage/credit-balances/history?${query}`)] as const;
-    }));
+    if (balancesEl.textContent?.includes("Loading balances")) {
+      balancesEl.innerHTML = card("Balances & expiry", `${renderBalanceSummary(providers, new Map(), Date.now())}<p class="empty-state">Loading history…</p>`);
+    }
     const queryNow = Date.now();
+    const renderProgress = ({ charts, errors }: { charts: Map<string, ChartSeries[]>; errors: Set<string> }): void => {
+      if (version !== refreshVersion) return;
+      comparisonEl.innerHTML = renderComparison(providers, charts, resets, errors, Date.now())
+        + (charts.size < withData.length ? '<p class="chart-hint">Loading other histories…</p>' : "");
+      renderCharts(chartsEl, providers, charts, errors, resets);
+    };
     const { charts: chartsByProvider, errors: errorsByProvider } = await loadCycleHistories(
       withData, resets, async (provider, seconds) => {
         const query = new URLSearchParams({
@@ -119,7 +126,7 @@ async function refresh(): Promise<void> {
           maxPoints: String(MAX_POINTS_PER_SERIES),
         });
         return fetchJson<ChartSeries[]>(`/api/usage/chart?${query}`);
-      },
+      }, renderProgress,
     );
     if (version !== refreshVersion) return;
     comparisonEl.innerHTML = renderComparison(providers, chartsByProvider, resets, errorsByProvider, Date.now());
@@ -130,7 +137,11 @@ async function refresh(): Promise<void> {
       errorsByProvider,
       resets,
     );
-    const balanceResults = await balanceRequest;
+    const balanceResults = await Promise.allSettled(providers.map(async (provider) => {
+      const query = new URLSearchParams({ provider: provider.id, range: "21d", limit: String(HISTORY_LIMIT), compact: "1" });
+      const response = await fetchJson<CompactBalanceHistory | BalanceObservation[]>(`/api/usage/credit-balances/history?${query}`);
+      return [provider.id, Array.isArray(response) ? response : decodeBalanceHistory(response)] as const;
+    }));
     if (version !== refreshVersion) return;
     const balancesByProvider = new Map<string, BalanceObservation[]>();
     const balanceErrors = new Set<string>();
@@ -185,7 +196,7 @@ function formatTimestamp(value: string | null): string {
 }
 
 async function fetchJson<T>(path: string): Promise<T> {
-  const response = await fetch(path);
+  const response = await fetch(path, { signal: AbortSignal.timeout(20_000) });
   if (!response.ok) throw new Error(`request failed: ${path} (${response.status})`);
   return (await response.json()) as T;
 }
@@ -234,6 +245,7 @@ function renderCharts(
   }
   container.innerHTML = withData
     .map((provider) => {
+      if (!chartsByProvider.has(provider.id)) return card(provider.displayName, '<p class="empty-state">Loading…</p>');
       const lastSuccessfulAt = provider.latestOk === false ? provider.lastSuccessAt : null;
       const series = activeChartSeries(chartsByProvider.get(provider.id) ?? [], resets, lastSuccessfulAt);
       const groups = groupChartSeries(series);

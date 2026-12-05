@@ -43,4 +43,22 @@ describe("cycle-specific history loading", () => {
     expect(result.errors.has("example")).toBe(true);
     expect(result.charts.get("example")?.map((series) => series.seriesId)).toEqual(["long"]);
   });
+
+  test("limits concurrent history requests and publishes providers as they complete", async () => {
+    let active = 0;
+    let maximum = 0;
+    const progress: string[][] = [];
+    const providers = ["a", "b", "c", "d"].map((id) => ({ id, hasData: true }));
+    const windows = providers.map(({ id }) => ({ provider: id, windowSeconds: 5 * hours }));
+    const result = await loadCycleHistories(providers, windows, async (id) => {
+      active++;
+      maximum = Math.max(maximum, active);
+      await new Promise((resolve) => setTimeout(resolve, 10));
+      active--;
+      return [item(id, 5 * hours, 10)];
+    }, ({ charts }) => progress.push([...charts.keys()]));
+    expect(maximum).toBe(2);
+    expect(progress.map((items) => items.length)).toEqual([1, 2, 3, 4]);
+    expect(result.charts.size).toBe(4);
+  });
 });

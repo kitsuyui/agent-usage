@@ -3,6 +3,7 @@ import { PrismaClient } from "@prisma/client";
 import { closeSync, existsSync, mkdirSync, openSync, rmSync } from "node:fs";
 import { createHttpServer, resolveHttpHost } from "../../src/server/http.ts";
 import { emptySnapshot, snapshotFromWindows } from "../../src/domain/types.ts";
+import { decodeBalanceHistory, type BalanceHistoryPoint, type CompactBalanceHistory } from "../../src/domain/balance-history-encoding.ts";
 import { usedWindow } from "../../src/domain/window-builder.ts";
 import { recordSnapshot } from "../../src/storage/repository.ts";
 import { registerBuiltinProviders } from "../../src/providers/index.ts";
@@ -150,6 +151,13 @@ describe("HTTP API", () => {
     const response = await fetch(`${baseUrl}/api/usage/credit-balances/history?range=21d`);
     expect(response.status).toBe(400);
     expect(await response.json()).toEqual({ error: "provider is required" });
+  });
+
+  test("compact balance history preserves observations, null gaps and balance details", async () => {
+    const query = "provider=claude&since=2026-07-18T08:00:00Z&until=2026-07-18T10:00:00Z&limit=10";
+    const regular = await (await fetch(`${baseUrl}/api/usage/credit-balances/history?${query}`)).json() as BalanceHistoryPoint[];
+    const compact = await (await fetch(`${baseUrl}/api/usage/credit-balances/history?${query}&compact=1`)).json() as CompactBalanceHistory;
+    expect(decodeBalanceHistory(compact)).toEqual(regular);
   });
 
   test("GET /api/usage/chart groups metadata and returns compact point tuples", async () => {
