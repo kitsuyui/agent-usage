@@ -93,7 +93,7 @@ describe("HTTP API", () => {
       resetCredits: number | null;
     }[];
     const ids = body.map((entry) => entry.id);
-    expect(ids).toEqual(expect.arrayContaining(["claude", "codex", "antigravity", "copilot"]));
+    expect(ids).toEqual(expect.arrayContaining(["claude", "codex", "antigravity", "copilot", "gemini", "muse"]));
     expect(body.find((entry) => entry.id === "claude")?.hasData).toBe(true);
     expect(body.find((entry) => entry.id === "codex")?.hasData).toBe(false);
     expect(body.find((entry) => entry.id === "copilot")?.hasData).toBe(false);

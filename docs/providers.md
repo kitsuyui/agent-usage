@@ -50,10 +50,12 @@ Prefer a machine-readable `capture` function when the CLI exposes one. Codex,
 for example, uses app-server's `account/rateLimits/read`; it reads the current
 account limits without starting or persisting a conversation thread.
 
-Otherwise configure the TUI capture in the provider's `index.ts`:
+For one-shot JSON commands use `captureCommand` from `src/capture/command.ts`.
+The provider's `capture` function receives the CLI version when available.
+Use this to choose a supported command before starting capture.
 
-In the provider's `index.ts`, fill in a `TuiCaptureConfig`
-(`src/providers/types.ts`):
+For interactive capture, configure `TuiCaptureConfig` in the provider's
+`index.ts` and set the version command on the provider.
 
 - `versionCommand`: a non-interactive version invocation such as
   `["codex", "--version"]`. Its first non-empty output line is stored on
@@ -63,6 +65,8 @@ In the provider's `index.ts`, fill in a `TuiCaptureConfig`
 - `slashCommand`: the command that opens the usage screen (e.g. `/usage`).
 - `expectedPattern`: text that appears once that screen has finished
   rendering.
+- `blockedPattern` (optional): dialogs that end the capture before any
+  slash command or interstitial response is sent.
 - `interstitials` (optional): known first-launch prompts to auto-dismiss
   while waiting for `readyPattern` — `DEFAULT_INTERSTITIALS` in
   `src/providers/shared.ts` already covers the update-banner and
@@ -102,3 +106,21 @@ execution context as the collector: an interactive shell and a background
 service can see different environment variables, credential stores, or login
 state. Keep those host-specific authentication checks outside provider parsing
 so an environment problem remains distinguishable from a collector defect.
+
+| Observation | Collector result |
+| --- | --- |
+| A CLI asks the collector to sign in | `authentication_required` |
+| Gemini CLI reports that it no longer supports the account type | `unsupported_account` |
+| Gemini CLI asks for folder trust | `workspace_trust_required` |
+| Muse Code reports `server_sent_no_usage`, Gemini shows the picker without quotas, or Antigravity returns an empty group list | `usage_windows_unavailable` |
+| A successful command returns an unrecognized schema | `parse_failed` |
+
+Muse Code's version 1 allowance contains independent `window` and `weekly`
+entries with percentages used and reset times in Unix milliseconds. Gemini
+CLI's `Model usage` bars also represent percentages used. The duration of
+Muse's current window and Gemini's model windows stays unspecified.
+Antigravity reports fractions remaining under `command.data.groups`. The
+collector preserves the historical group and window labels, and ignores
+the command's own token statistics. Copilot can show a rounded countdown.
+The collector uses the first day of the next month at 00:00 UTC for the
+included AI credits, as documented in `src/domain/reset-time.ts`.

@@ -1,22 +1,25 @@
 # agent-usage
 
-Tracks rate-limit / usage data for AI coding agent CLIs (Claude Code, Codex
-CLI, Antigravity, GitHub Copilot CLI, ...) over time, tells you when each
-window next resets, and exposes the history over HTTP and MCP, plus a small
-dashboard.
+Track the usage limits of AI coding agents over time. See each quota and its
+next reset in the dashboard, or query the same history over HTTP and MCP.
 
-## Why
+## Supported CLIs
 
-Codex exposes account limits through its machine-readable app-server protocol,
-so that provider reads them without starting a conversation. Providers that
-only expose the numbers in an interactive `/usage` screen are driven inside a
-disposable `tmux` session. Both paths produce the same queryable history.
+| Provider ID | CLI | Source | Measurements |
+| --- | --- | --- | --- |
+| `claude` | Claude Code | `/usage` | Session and weekly usage, including model-specific limits |
+| `codex` | Codex CLI | App-server `account/rateLimits/read` | Account and model limits, balances and reset credits |
+| `copilot` | GitHub Copilot CLI | `/usage` | Monthly plan usage and AI credits |
+| `antigravity` | Antigravity CLI | [`agy usage --json`](https://antigravity.google/docs/cli/commands/usage/) since 1.5.22, `/usage` on older versions | Remaining quotas by model group and period |
+| `gemini` | Gemini CLI | `/model` | Usage by model tier when the picker shows quotas |
+| `muse` | Muse Code | `muse usage --json` | Current and weekly subscription usage |
 
-One exception: Copilot's `/usage` screen shows a percentage but never a reset
-time. GitHub's docs say the included AI-credit allowance always resets at
-00:00 UTC on the 1st of the month regardless of subscription date, so that
-provider computes `resetsAt` directly instead of parsing it — see
-`src/domain/reset-time.ts`'s `nextUtcMonthStart`.
+Gemini CLI and Antigravity have separate logins and histories. Use
+`--provider antigravity` for quotas reported by `agy`, including Gemini
+model groups. Use `--provider gemini` for the standalone `gemini` CLI.
+Muse Code can return an empty allowance before the first use in a new
+window. The collector records missing data separately from a measured zero.
+See [capture diagnostics](docs/providers.md#failure-diagnostics-and-authentication-context).
 
 ## Features
 
@@ -72,11 +75,13 @@ defaults to `127.0.0.1`, so the API is not exposed to remote hosts
 accidentally. See `HTTP_HOST`, `HTTP_PORT`, and `SAMPLE_INTERVAL_SECONDS` in
 `.env.example`.
 
-`bun run dev` shells out to the real `claude`/`codex`/`agy`/`copilot` CLIs on
-your machine. Codex uses app-server; TUI-only providers use tmux. Captures are
-bounded: version detection allows up to 30 seconds, TUI startup up to two
-minutes, and a rendered usage screen up to 30 seconds. Codex allows 60 seconds
-for app-server initialization and 30 seconds for the usage request.
+`bun run dev` samples all registered CLIs on your machine. To sample just
+one, run `bun run dev -- --provider muse`, replacing `muse` with its provider
+ID. Sign in to that CLI in the collector's execution environment first.
+Interactive captures require `tmux`. Version detection and one-shot usage
+commands each have a 30-second timeout. A TUI has up to two minutes to start
+and 30 seconds to display usage. Codex allows 60 seconds for app-server
+initialization and 30 seconds for the usage request.
 
 ## History queries
 
@@ -219,8 +224,8 @@ changing the bind address does not add access control.
 
 1. **Capture**: uses a provider's machine-readable capture when available;
    otherwise `src/capture/tmux.ts` drives its usage screen in disposable tmux.
-2. **Parse** (`src/providers/*/parse.ts`): a small regex-based parser per
-   provider turns that captured text into a provider-neutral
+2. **Parse** (`src/providers/*/parse.ts`): each provider parses JSON or
+   terminal text into a provider-neutral
    `UsageSnapshot` (see `src/domain/types.ts`).
 3. **Store** (`src/storage/sink.ts`): each snapshot goes to a `SnapshotSink`
    — either a direct Prisma write (`createLocalSink`) or a push to a remote

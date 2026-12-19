@@ -1,5 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { buildTmuxCommand, captureTui, type TmuxResult } from "../../src/capture/tmux.ts";
+import { geminiProvider } from "../../src/providers/gemini/index.ts";
+import { classifyCaptureFailure } from "../../src/capture/collect.ts";
 
 describe("tmux capture isolation", () => {
   test("uses a dedicated socket and ignores user tmux configuration", () => {
@@ -17,6 +19,42 @@ describe("tmux capture isolation", () => {
 const success: TmuxResult = { stdout: "", stderr: "", exitCode: 0 };
 
 describe("TUI readiness", () => {
+  test("does not press Enter if the Gemini login screen appears after typing /model", async () => {
+    const calls: string[][] = [];
+    const screens = ["Type your message", "Sign in with Google"];
+    const raw = await captureTui("gemini", geminiProvider.tui!, {
+      runTmux: async (args) => {
+        calls.push(args);
+        return { ...success, stdout: args[0] === "capture-pane" ? screens.shift() ?? "" : "0" };
+      },
+      sleep: async () => {},
+    });
+    expect(raw).toBe("Sign in with Google");
+    expect(calls.some(args => args.includes("/model"))).toBe(true);
+    expect(calls.some(args => args.includes("Enter"))).toBe(false);
+  });
+
+  test("stops at a Gemini login or trust dialog without typing into it", async () => {
+    for (const [dialog, code] of [
+      ["Failed to sign in. This client is no longer supported for Gemini Code Assist for individuals.", "unsupported_account"],
+      ["Sign in with Google", "authentication_required"],
+      ["Do you trust the files in this folder?", "workspace_trust_required"],
+    ] as const) {
+      const calls: string[][] = [];
+      const pane = "Type your message\n" + dialog;
+      const raw = await captureTui("gemini", geminiProvider.tui!, {
+        runTmux: async (args) => {
+          calls.push(args);
+          return { ...success, stdout: args[0] === "capture-pane" ? pane : "0" };
+        },
+        sleep: async () => {},
+      });
+      expect(classifyCaptureFailure(raw).code).toBe(code);
+      expect(calls.filter(args => args[0] === "send-keys").every(args => args.includes("C-c"))).toBe(true);
+      expect(calls.at(-1)?.[0]).toBe("kill-session");
+    }
+  });
+
   test("does not expose raw tmux stderr when launch fails", async () => {
     const stderrSentinel = "private-account-context@example.invalid";
     const runTmux = async (args: string[]): Promise<TmuxResult> => (

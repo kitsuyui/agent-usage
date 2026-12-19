@@ -2,7 +2,7 @@ import { snapshotFromWindows, type UsageSnapshot, type UsageWindow } from "../..
 import { usedWindow } from "../../domain/window-builder.ts";
 
 const HEADING = /Current (session|week)(?:\s*\(([^)]+)\))?/;
-const PERCENT = /(\d+)% used/;
+const PERCENT = /(\d+(?:\.\d+)?)%\s+used/i;
 const RESETS = /Resets ([^·]+?)\s*$/;
 
 interface Pending {
@@ -25,12 +25,10 @@ export function parseClaudeUsage(raw: string, observedAt: string): UsageSnapshot
         value: -1,
         ...(scope && scope !== "all models" ? { scope } : {}),
       };
-      continue;
     }
     const percent = PERCENT.exec(line);
-    if (percent && current) {
+    if (percent && current && current.value < 0) {
       current.value = Number(percent[1]);
-      continue;
     }
     const resets = RESETS.exec(line);
     if (resets) {

@@ -13,11 +13,12 @@ src/
 
   providers/    one UsageProvider per agent CLI (capture source + parser)
     registry.ts        pluggable id -> UsageProvider map
-    claude/ codex/ antigravity/
+    claude/ codex/ copilot/ antigravity/ gemini/ muse/
       parse.ts          raw captured text -> UsageSnapshot (pure, unit-tested)
       index.ts           UsageProvider wiring (structured or TUI capture + parse)
 
   capture/      turns a UsageProvider into an actual observation
+    command.ts          runs a bounded, non-interactive usage command
     tmux.ts             drives the CLI's TUI inside a disposable tmux session
     collect.ts          capture + parse one provider, with error fallback
 
@@ -72,9 +73,15 @@ and persistent session artifacts. It deliberately does not fall back to the
 interactive TUI: a failed sample is safer and more observable than accidental
 user input.
 
-For CLIs that expose usage only through `/usage`, capture works the way a
-human would: launch the CLI headless in tmux, wait for it to be ready, send
-the usage command, capture the pane text, and tear the session down. The
+Muse Code and recent Antigravity releases provide JSON usage commands.
+`src/capture/command.ts` runs these once with closed stdin and a timeout.
+Antigravity selects its interactive path only for CLI versions known to
+predate the JSON command. Authentication and command errors end the sample.
+
+For interactive captures the collector launches the CLI in tmux, waits for
+the prompt, opens the quota screen, reads the pane and ends the session.
+Claude Code and Copilot use `/usage`. Gemini CLI opens `/model` without
+selecting an entry or changing the saved model. The
 collector uses a private tmux socket and ignores user tmux configuration. It
 must not attach provider panes to a pre-existing tmux server because that
 server keeps the environment and launch context from when it was created,

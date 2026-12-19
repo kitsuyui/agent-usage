@@ -4,9 +4,7 @@ import type { TuiCaptureConfig } from "../providers/types.ts";
  * Drives a provider's interactive TUI inside an isolated, disposable tmux
  * session and returns the final captured pane text.
  *
- * None of `claude`, `codex`, or `agy` expose usage/quota through a
- * non-interactive flag today, so this screen-scrapes the same way a human
- * would: launch the CLI headless in a private tmux server, wait for it to be
+ * For TUI-only captures, launch the CLI in a private tmux server, wait for it to be
  * ready, send the usage slash-command, wait for the screen to render, capture
  * the pane, and tear the session down. One session per call — kept disposable
  * (rather than left running) so a stuck pane from one poll can never wedge the
@@ -69,6 +67,7 @@ export async function captureTui(
       // it left behind (startup errors etc.) rather than waiting out the
       // polls and interacting with a corpse.
       if (await paneIsDead(session, runTmux)) return pane;
+      if (config.blockedPattern?.test(pane)) return pane;
       const interstitial = config.interstitials?.find((entry) => entry.pattern.test(pane));
       if (interstitial) {
         await runTmux(["send-keys", "-t", session, interstitial.sendKeys, "Enter"]);
@@ -86,13 +85,18 @@ export async function captureTui(
 
     await runTmux(["send-keys", "-t", session, config.slashCommand]);
     await wait(1000);
+    // A delayed login or trust dialog can replace a previously ready prompt.
+    if (config.blockedPattern) {
+      pane = await capturePane(session, runTmux);
+      if (config.blockedPattern.test(pane) || await paneIsDead(session, runTmux)) return pane;
+    }
     await runTmux(["send-keys", "-t", session, "Enter"]);
 
     for (let attempt = 0; attempt < expectedAttempts; attempt += 1) {
       await wait(pollIntervalMs);
       pane = await capturePane(session, runTmux);
       if (await paneIsDead(session, runTmux)) return pane;
-      if (config.expectedPattern.test(pane)) break;
+      if (config.blockedPattern?.test(pane) || config.expectedPattern.test(pane)) break;
     }
     return pane;
   } finally {
