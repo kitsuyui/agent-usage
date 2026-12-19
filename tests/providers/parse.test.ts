@@ -7,6 +7,11 @@ import { parseCopilotUsage } from "../../src/providers/copilot/parse.ts";
 const OBSERVED = "2026-07-18T10:00:00.000Z";
 
 describe("parseClaudeUsage", () => {
+  test("keeps decimal usage, even when the reset shares a line with the percentage", () => {
+    const raw = "Current session   12.5% used · Resets 4pm (UTC)\nUsage credits\n80% used";
+    expect(parseClaudeUsage(raw, OBSERVED).windows[0]).toMatchObject({ usedPercent: 12.5, resetsRaw: "4pm (UTC)" });
+  });
+
   test("extracts a used-percent window with its reset time", () => {
     const raw = "Current session\n4% used\nResets 10:30pm (Asia/Tokyo)";
     const snapshot = parseClaudeUsage(raw, OBSERVED);
@@ -89,6 +94,15 @@ describe("parseCodexUsage", () => {
       window: "Weekly",
       usedPercent: 6,
     });
+  });
+
+  test("an empty limit map does not hide a populated account limit", () => {
+    const snapshot = parseCodexUsage(JSON.stringify({
+      rateLimitsByLimitId: {},
+      rateLimits: { primary: { usedPercent: 0, windowDurationMins: 300 } },
+    }), OBSERVED);
+    expect(snapshot.windows).toHaveLength(1);
+    expect(snapshot.windows[0]).toMatchObject({ window: "5h", usedPercent: 0, scope: "default" });
   });
 
   test("keeps a reported zero reset-credit count", () => {
@@ -303,6 +317,14 @@ describe("parseAntigravityUsage", () => {
 });
 
 describe("parseCopilotUsage", () => {
+  test("keeps grouped decimal amounts and ignores the rounded plan countdown", () => {
+    const raw = "Plan    ■■■■■ 50% used • resets in 12 days\n  1,020.5 / 2,040.75 AIC";
+    const snapshot = parseCopilotUsage(raw, OBSERVED);
+    expect(snapshot.windows[0]).toMatchObject({ usedPercent: 50, resetsAt: "2026-08-01T00:00:00Z" });
+    expect(snapshot.windows[1]).toMatchObject({ usedValue: 1020.5, limitValue: 2040.75, remainingValue: 1020.25 });
+    expect(snapshot.creditBalances?.[0]?.remaining).toBe(1020.25);
+  });
+
   // Captured verbatim from `copilot`'s real `/usage` screen (v1.0.71).
   const raw = [
     "   Changes    +0 -0",

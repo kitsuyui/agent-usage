@@ -1,6 +1,6 @@
 import type { UsageProvider } from "../types.ts";
 import { DEFAULT_INTERSTITIALS } from "../shared.ts";
-import { parseCopilotUsage } from "./parse.ts";
+import { AI_CREDITS, parseCopilotUsage } from "./parse.ts";
 
 export const copilotProvider: UsageProvider = {
   id: "copilot",
@@ -10,7 +10,7 @@ export const copilotProvider: UsageProvider = {
     command: "copilot",
     readyPattern: /\/ commands · \? help/,
     slashCommand: "/usage",
-    expectedPattern: /\d+ \/ \d+ AIC/,
+    expectedPattern: AI_CREDITS,
     interstitials: DEFAULT_INTERSTITIALS,
   },
   parse: parseCopilotUsage,

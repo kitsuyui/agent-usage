@@ -10,7 +10,7 @@ export const claudeProvider: UsageProvider = {
     command: "claude",
     readyPattern: /Claude Code v\d/,
     slashCommand: "/usage",
-    expectedPattern: /% used/,
+    expectedPattern: /%\s+used/i,
     interstitials: DEFAULT_INTERSTITIALS,
   },
   parse: parseClaudeUsage,

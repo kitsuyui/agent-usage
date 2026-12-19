@@ -6,7 +6,7 @@ export const codexProvider: UsageProvider = {
   id: "codex",
   displayName: "Codex CLI",
   versionCommand: ["codex", "--version"],
-  capture: captureCodexRateLimits,
+  capture: () => captureCodexRateLimits(),
   parse: parseCodexUsage,
 };
 

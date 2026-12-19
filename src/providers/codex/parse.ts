@@ -77,11 +77,12 @@ function parseStructuredRateLimits(raw: string, observedAt: string): UsageSnapsh
     return undefined;
   }
 
-  const entries = response.rateLimitsByLimitId && typeof response.rateLimitsByLimitId === "object"
-    ? Object.entries(response.rateLimitsByLimitId)
-    : response.rateLimits
-      ? [[String(response.rateLimits.limitId ?? "codex"), response.rateLimits] as const]
-      : [];
+  if (!response || typeof response !== "object") return undefined;
+  const entries = Object.entries(response.rateLimitsByLimitId ?? {})
+    .filter(([, bucket]) => bucket && typeof bucket === "object");
+  if (!entries.length && response.rateLimits) {
+    entries.push([String(response.rateLimits.limitId ?? "codex"), response.rateLimits]);
+  }
   const windows: UsageWindow[] = [];
 
   for (const [limitId, bucket] of entries) {

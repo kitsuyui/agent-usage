@@ -2,13 +2,13 @@ import { snapshotFromWindows, type UsageSnapshot, type UsageWindow } from "../..
 import { nextUtcMonthStart } from "../../domain/reset-time.ts";
 import { measuredWindow, usedWindow } from "../../domain/window-builder.ts";
 
-const PLAN_PERCENT = /Plan[^\n]*?(\d+(?:\.\d+)?)% used/;
-const AI_CREDITS = /(\d+(?:\.\d+)?)\s*\/\s*(\d+(?:\.\d+)?)\s+AIC/;
+const PLAN_PERCENT = /\bPlan\b[^\n]*?(\d+(?:\.\d+)?)%\s+used/i;
+export const AI_CREDITS = /(?<![\d.,])(\d+(?:,\d{3})*(?:\.\d+)?)\s*\/\s*(\d+(?:,\d{3})*(?:\.\d+)?)\s+AIC\b/i;
 
 /**
  * Parses `copilot`'s `/usage` TUI screen into a provider-neutral snapshot.
  *
- * Unlike the other providers, this screen never shows a reset time —
+ * The screen may show a rounded countdown. For the exact reset,
  * GitHub's docs state the included AI-credit allowance always resets at
  * 00:00:00 UTC on the 1st of the month regardless of subscription date, so
  * that's computed directly rather than scraped (see `nextUtcMonthStart`).
@@ -28,34 +28,28 @@ export function parseCopilotUsage(raw: string, observedAt: string): UsageSnapsho
       }),
     );
   }
-  if (creditMatch) {
-    const usedValue = Number(creditMatch[1]);
-    const limitValue = Number(creditMatch[2]);
-    windows.push(
-      measuredWindow({
-        window: "monthly",
-        metric: "credits",
-        unit: "AIC",
-        usedValue,
-        limitValue,
-        remainingValue: Math.max(0, limitValue - usedValue),
-        observedAt,
-        resetsAt,
-      }),
-    );
-  }
-  const snapshot = snapshotFromWindows("copilot", observedAt, windows);
-  if (!creditMatch) return snapshot;
-  const usedValue = Number(creditMatch[1]);
-  const limitValue = Number(creditMatch[2]);
+  if (!creditMatch) return snapshotFromWindows("copilot", observedAt, windows);
+  const usedValue = Number(creditMatch[1]!.replaceAll(",", ""));
+  const limitValue = Number(creditMatch[2]!.replaceAll(",", ""));
+  const remainingValue = Math.max(0, limitValue - usedValue);
+  windows.push(measuredWindow({
+    window: "monthly",
+    metric: "credits",
+    unit: "AIC",
+    usedValue,
+    limitValue,
+    remainingValue,
+    observedAt,
+    resetsAt,
+  }));
   return {
-    ...snapshot,
+    ...snapshotFromWindows("copilot", observedAt, windows),
     creditBalances: [{
       id: "monthly-ai-credits",
       kind: "credit",
       label: "AI Credits",
       unit: "AIC",
-      remaining: Math.max(0, limitValue - usedValue),
+      remaining: remainingValue,
       expiry: { kind: "unknown" },
       renewsAt: resetsAt,
     }],

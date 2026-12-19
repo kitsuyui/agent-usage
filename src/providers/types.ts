@@ -10,12 +10,14 @@ export interface TuiCaptureConfig {
   slashCommand: string;
   /** Tested against the captured pane; matches once the usage screen has rendered. */
   expectedPattern: RegExp;
+  /** Stop before typing into a login, unsupported-client, or trust dialog. */
+  blockedPattern?: RegExp;
   /** Known interstitial prompts to auto-dismiss while waiting for `readyPattern`. */
   interstitials?: { pattern: RegExp; sendKeys: string }[];
 }
 
 type CaptureSource =
-  | { /** Machine-readable capture that does not start an interactive session. */ capture: () => Promise<string>; tui?: never }
+  | { /** Select a capture source using the installed version, if known. */ capture: (cliVersion?: string) => Promise<string>; tui?: never }
   | { /** Interactive fallback for CLIs that expose usage only in their TUI. */ tui: TuiCaptureConfig; capture?: never };
 
 /** A pluggable source of rate-limit/usage data for one agent CLI. */

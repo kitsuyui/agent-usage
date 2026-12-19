@@ -10,26 +10,23 @@ export async function collectSnapshot(provider: UsageProvider): Promise<UsageSna
   let raw = "";
   try {
     raw = "capture" in provider
-      ? await provider.capture()
+      ? await provider.capture(cliVersion)
       : await captureTui(provider.id, provider.tui);
     let snapshot = provider.parse(raw, observedAt);
     if (!snapshot.ok) {
-      const failure = classifyCaptureFailure(raw);
+      const failure = snapshot.errorCode === "usage_windows_unavailable"
+        ? { code: snapshot.errorCode, message: "provider reported no quota windows" }
+        : classifyCaptureFailure(raw);
       snapshot = { ...snapshot, error: failure.message, errorCode: failure.code };
       logFailure(provider.id, failure);
     }
     if (cliVersion) snapshot = { ...snapshot, cliVersion };
     return snapshot;
   } catch (error) {
-    logFailure(provider.id, {
-      code: "capture_failed",
-      message: "provider capture failed before producing usable output",
-    });
-    const snapshot = emptySnapshot(
-      provider.id,
-      observedAt,
-      error instanceof Error ? error.message : String(error),
-    );
+    // Exceptions can contain paths, CLI diagnostics or entire RPC responses.
+    const failure = error instanceof CaptureError ? error.failure : CAPTURE_FAILED;
+    logFailure(provider.id, failure);
+    const snapshot = emptySnapshot(provider.id, observedAt, failure.message, failure.code);
     return cliVersion ? { ...snapshot, cliVersion } : snapshot;
   }
 }
@@ -60,9 +57,32 @@ export async function captureCliVersion(
   }
 }
 
+const CAPTURE_FAILED = {
+  code: "capture_failed",
+  message: "provider capture failed before producing usable output",
+};
+
+/** Classify process diagnostics before they leave the capture layer. */
+export class CaptureError extends Error {
+  readonly failure: { code: string; message: string };
+
+  constructor(diagnostic: string) {
+    const classified = classifyCaptureFailure(diagnostic);
+    const failure = classified.code === "parse_failed" ? CAPTURE_FAILED : classified;
+    super(failure.message);
+    this.failure = failure;
+  }
+}
+
 export function classifyCaptureFailure(raw: string): { code: string; message: string } {
+  if (/client is no longer supported for Gemini Code Assist/i.test(raw)) {
+    return { code: "unsupported_account", message: "Gemini CLI no longer supports this account type" };
+  }
+  if (/do you trust (?:the files|this folder)|trust (?:this )?(?:folder|workspace)\?/i.test(raw)) {
+    return { code: "workspace_trust_required", message: "provider requires workspace trust" };
+  }
   if (
-    /please use \/login|not logged in|invalid authentication credentials|authentication failed|login required|sign in to|unauthorized|\b401\b/i.test(
+    /please use \/login|not logged in|invalid authentication credentials|authentication failed|login required|sign in to|sign in with Google|failed to sign in|unauthorized|\b401\b/i.test(
       raw,
     )
   ) {

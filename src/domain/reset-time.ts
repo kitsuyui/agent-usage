@@ -28,7 +28,7 @@ const TRAILING_PAREN = /\s*\([^)]*\)\s*$/;
 const AFTER = /^(\d+)h\s*(\d+)m$/;
 const DATED = /^(\d{1,2}):(\d{2}) on (\d{1,2}) ([A-Z][a-z]{2})$/;
 const CLOCK = /^(\d{1,2}):(\d{2})$/;
-const SHORT_CLOCK = /^(\d{1,2})(?::(\d{2}))?(am|pm)$/i;
+const SHORT_CLOCK = /^(\d{1,2})(?::(\d{2}))?\s*(am|pm)$/i;
 const NAMED_DATE =
   /^([A-Z][a-z]{2})\s+(\d{1,2})(?:,\s*(\d{4}))?(?:\s+at\s+(\d{1,2})(?::(\d{2}))?(am|pm))?$/;
 

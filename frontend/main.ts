@@ -3,7 +3,7 @@
 
 import { activeChartSeries, buildChartSvg, buildLegend, chartTimeDomain, groupChartSeries, type ChartSeries } from "./chart.ts";
 import { escapeHtml, formatLocalDateTime, formatNumber, scopeLabel } from "./format.ts";
-import { manualResetsLabel } from "./collector-status.ts";
+import { manualResetsLabel, statusLabel } from "./collector-status.ts";
 import { renderBalanceSummary, renderBalances, type BalanceObservation } from "./balances.ts";
 import { renderComparison } from "./comparison.ts";
 import { loadCycleHistories } from "./cycle-history.ts";
@@ -97,7 +97,7 @@ async function refresh(): Promise<void> {
     if (version !== refreshVersion) return;
     expiryEl.innerHTML = renderExpirySummary(providers, Date.now());
     const problems = providers.filter((provider) => provider.status !== "healthy");
-    alertEl.innerHTML = problems.length ? `<p class="overview-issue">${problems.map((provider) => `${escapeHtml(provider.displayName)}: ${escapeHtml(statusLabel(provider.status))}${provider.lastSuccessAt ? ` (last success ${escapeHtml(formatTimestamp(provider.lastSuccessAt))})` : " (no successful collection yet)"}`).join(" · ")} <a href="#collection">Collection</a></p>` : "";
+    alertEl.innerHTML = problems.length ? `<p class="overview-issue">${problems.map((provider) => `${escapeHtml(provider.displayName)}: ${escapeHtml(statusLabel(provider))}${provider.lastSuccessAt ? ` (last success ${escapeHtml(formatTimestamp(provider.lastSuccessAt))})` : " (no successful collection yet)"}`).join(" · ")} <a href="#collection">Collection</a></p>` : "";
     renderCollectors(collectorsEl, providers);
     renderResets(resetsEl, resets, providers);
 
@@ -172,7 +172,7 @@ function renderCollectors(container: HTMLElement, providers: ProviderInfo[]): vo
     .map(
       (provider) => `<tr>
         <td>${escapeHtml(provider.displayName)}</td>
-        <td><span class="status status-${escapeHtml(provider.status)}">${escapeHtml(statusLabel(provider.status))}</span></td>
+        <td><span class="status status-${escapeHtml(provider.status)}">${escapeHtml(statusLabel(provider))}</span></td>
         <td>${escapeHtml(manualResetsLabel(provider))}</td>
         <td><code>${escapeHtml(provider.cliVersion ?? "Unavailable")}</code></td>
         <td>${formatTimestamp(provider.lastAttemptAt)}</td>
@@ -186,10 +186,6 @@ function renderCollectors(container: HTMLElement, providers: ProviderInfo[]): vo
       <thead><tr><th>Provider</th><th>Status</th><th>Manual resets</th><th>CLI version</th><th>Last attempt</th><th>Last success</th><th>Failures</th></tr></thead>
       <tbody>${rows}</tbody>
     </table></div>${errors ? `<ul class="collection-errors">${errors}</ul>` : ""}`;
-}
-
-function statusLabel(status: ProviderInfo["status"]): string {
-  return status === "no_data" ? "No data" : status[0]!.toUpperCase() + status.slice(1);
 }
 
 function formatTimestamp(value: string | null): string {
