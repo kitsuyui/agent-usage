@@ -18,14 +18,16 @@ export function parseMuseUsage(raw: string, observedAt: string): UsageSnapshot {
       const bucket = allowance[key];
       if (!isRecord(bucket)) continue;
       const { usedPercent, resetsAtMs } = bucket;
-      if (typeof usedPercent !== "number" || usedPercent < 0 || usedPercent > 100) continue;
+      if (typeof usedPercent !== "number" || !Number.isFinite(usedPercent) || usedPercent < 0) continue;
       const reset = typeof resetsAtMs === "number" && resetsAtMs > 0
         ? new Date(resetsAtMs)
         : undefined;
       windows.push(usedWindow({
         window,
         observedAt,
-        usedPercent,
+        // Muse Code 1.5.5's msp.schema.json permits overages in both windows.
+        // Apply that percentage meaning to usage --json while keeping remaining quota nonnegative.
+        usedPercent: Math.min(usedPercent, 100),
         ...(reset && Number.isFinite(reset.getTime()) ? { resetsAt: toIsoSeconds(reset) } : {}),
       }));
     }

@@ -28,6 +28,39 @@ describe("Muse Code usage", () => {
     expect(JSON.stringify(snapshot)).not.toContain("mint");
   });
 
+  for (const [current, weekly, expectedCurrent, expectedWeekly] of [
+    [101, 72.5, 100, 72.5],
+    [12.5, 125, 12.5, 100],
+    [100.5, 150, 100, 100],
+  ] as const) {
+    test(`keeps both windows and resets with current ${current}% and weekly ${weekly}% used`, () => {
+      const weeklyReset = "2026-07-24T00:00:00Z";
+      const snapshot = parseMuseUsage(JSON.stringify({
+        schemaVersion: 1,
+        allowance: {
+          window: { usedPercent: current, resetsAtMs: Date.parse(reset) },
+          weekly: { usedPercent: weekly, resetsAtMs: Date.parse(weeklyReset) },
+        },
+      }), observed);
+      expect(snapshot.ok).toBe(true);
+      expect(snapshot.errorCode).toBeUndefined();
+      expect(snapshot.windows).toHaveLength(2);
+      expect(snapshot.windows[0]).toMatchObject({ window: "current", usedPercent: expectedCurrent, resetsAt: reset });
+      expect(snapshot.windows[1]).toMatchObject({ window: "weekly", usedPercent: expectedWeekly, resetsAt: weeklyReset });
+    });
+  }
+
+  test("rejects non-finite percentages without treating them as exhausted", () => {
+    // JSON numbers can overflow to infinity. A literal NaN makes the entire response invalid.
+    for (const value of ["1e400", "-1e400"]) {
+      const raw = `{"schemaVersion":1,"allowance":{"window":{"usedPercent":${value}},"weekly":{"usedPercent":25}}}`;
+      const { windows } = parseMuseUsage(raw, observed);
+      expect(windows).toHaveLength(1);
+      expect(windows[0]).toMatchObject({ window: "weekly", usedPercent: 25 });
+    }
+    expect(parseMuseUsage('{"schemaVersion":1,"allowance":{"window":{"usedPercent":NaN}}}', observed).ok).toBe(false);
+  });
+
   test("an authenticated empty response has no implied percentage or diagnostic text", () => {
     const snapshot = parseMuseUsage(JSON.stringify({
       schemaVersion: 1, allowance: null, reason: "server_sent_no_usage", hint: "private information",
